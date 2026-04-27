@@ -1,0 +1,52 @@
+[
+  {
+    "id": "TC001",
+    "title": "postapiauthregister",
+    "description": "Verify user registration with valid email, password, phone, and tenantId returns 201 with userId and otpSent flag."
+  },
+  {
+    "id": "TC002",
+    "title": "postapiauthverifyotp",
+    "description": "Verify OTP verification with valid userId and otp returns 200 with JWT accessToken and refreshToken."
+  },
+  {
+    "id": "TC003",
+    "title": "postapiauthlogin",
+    "description": "Verify user login with valid email, password, and tenantId returns 200 with accessToken and refreshToken."
+  },
+  {
+    "id": "TC004",
+    "title": "postapishgs",
+    "description": "Verify creating a Self-Help Group with valid authorization, tenant header, and required fields returns 201 with shgId."
+  },
+  {
+    "id": "TC005",
+    "title": "getapishgsid",
+    "description": "Verify fetching SHG details by ID with valid authorization and tenant header returns 200 with SHG details and member list."
+  },
+  {
+    "id": "TC006",
+    "title": "postapifpos",
+    "description": "Verify creating a Farmer Producer Organization with valid authorization, tenant header, and required fields returns 201 with fpoId."
+  },
+  {
+    "id": "TC007",
+    "title": "postapisyncpush",
+    "description": "Verify pushing local changes with valid authorization, tenant header, changes array, and clientSyncId returns 200 with syncLogIds and status PENDING."
+  },
+  {
+    "id": "TC008",
+    "title": "postapiproducts",
+    "description": "Verify creating a product with valid authorization and required fields returns 201 with productId."
+  },
+  {
+    "id": "TC009",
+    "title": "postapinotificationssend",
+    "description": "Verify sending notifications with valid authorization, recipients array, templateId, and payload returns 202 with jobId enqueued."
+  },
+  {
+    "id": "TC010",
+    "title": "postapiloans",
+    "description": "Verify loan application submission with valid authorization, required fields including idempotencyKey, returns 201 with loanRequestId and status PENDING."
+  }
+]

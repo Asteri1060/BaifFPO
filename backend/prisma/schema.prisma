@@ -1,0 +1,819 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── ENUMS ───────────────────────────────────────────────────────────────────
+
+enum RoleType {
+  SUPER_ADMIN
+  FPO_ADMIN
+  CEO
+  FARMER
+  SUPPLIER
+  BUYER
+  PROJECT_TEAM
+  STOCK_HANDLER
+}
+
+enum DemandStatus {
+  REQUESTED
+  APPROVED
+  ORDERED
+  DELIVERED
+  REJECTED
+  CANCELLED
+}
+
+enum POStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  PARTIALLY_DELIVERED
+  DELIVERED
+  CANCELLED
+}
+
+enum SalesOrderStatus {
+  PENDING
+  CONFIRMED
+  DISPATCHED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PARTIAL
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum TransactionType {
+  PURCHASE
+  SALE
+  SETTLEMENT
+  REFUND
+  ADJUSTMENT
+}
+
+enum InvoiceType {
+  PURCHASE
+  SALES
+  CREDIT_NOTE
+  DEBIT_NOTE
+}
+
+enum StockMovementType {
+  INWARD
+  OUTWARD
+  TRANSFER
+  ADJUSTMENT
+  DAMAGED
+}
+
+enum LedgerEntryType {
+  DEBIT
+  CREDIT
+}
+
+enum NotificationType {
+  SYSTEM
+  ORDER
+  PAYMENT
+  DELIVERY
+  DEMAND
+  ALERT
+}
+
+enum SyncStatus {
+  SYNCED
+  PENDING
+  FAILED
+}
+
+enum DocumentType {
+  AADHAAR
+  PAN
+  GST_CERTIFICATE
+  BANK_PASSBOOK
+  KYC_PHOTO
+  INVOICE
+  GRN
+  OTHER
+}
+
+// ─── TENANT ──────────────────────────────────────────────────────────────────
+
+model Tenant {
+  id        String   @id @default(uuid())
+  name      String
+  subdomain String   @unique
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users            User[]
+  refreshTokens    RefreshToken[]
+  fpos             FPO[]
+  notifications    Notification[]
+  auditLogs        AuditLog[]
+  queueJobs        QueueJob[]
+  syncLogs         SyncLog[]
+  deviceSessions   DeviceSession[]
+
+  @@map("tenants")
+}
+
+// ─── USER & RBAC ─────────────────────────────────────────────────────────────
+
+model User {
+  id       String  @id @default(uuid())
+  mobile   String  @unique
+  password String
+  name     String
+  email    String?
+  isActive Boolean @default(true)
+  tenantId String  @map("tenant_id")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  tenant          Tenant            @relation(fields: [tenantId], references: [id])
+  roles           UserRole[]
+  refreshTokens   RefreshToken[]
+  deviceSessions  DeviceSession[]
+  farmer          Farmer?
+  supplier        Supplier?
+  buyer           Buyer?
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+  documents       Document[]
+
+  @@index([tenantId, deletedAt])
+  @@map("users")
+}
+
+model Role {
+  id          String     @id @default(uuid())
+  name        RoleType   @unique
+  permissions Json?
+  users       UserRole[]
+  @@map("roles")
+}
+
+model UserRole {
+  userId String @map("user_id")
+  roleId String @map("role_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RefreshToken {
+  id            String   @id @default(uuid())
+  token         String   @unique
+  userId        String   @map("user_id")
+  tenantId      String   @map("tenant_id")
+  deviceId      String?  @map("device_id")
+  tokenVersion  Int      @default(1) @map("token_version")
+  lastRotatedAt DateTime @default(now()) @map("last_rotated_at")
+  expiresAt     DateTime @map("expires_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@index([userId, deviceId])
+  @@map("refresh_tokens")
+}
+
+model DeviceSession {
+  id         String   @id @default(uuid())
+  userId     String   @map("user_id")
+  tenantId   String   @map("tenant_id")
+  deviceId   String   @map("device_id")
+  deviceName String?  @map("device_name")
+  ip         String?
+  userAgent  String?  @map("user_agent")
+  location   String?
+  lastActive DateTime @default(now()) @map("last_active")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([userId, deviceId])
+  @@index([tenantId, userId, isActive])
+  @@map("device_sessions")
+}
+
+// ─── FPO ─────────────────────────────────────────────────────────────────────
+
+model FPO {
+  id                 String  @id @default(uuid())
+  name               String
+  hindiName          String? @map("hindi_name")
+  registrationNumber String? @unique @map("registration_number")
+  address            String?
+  district           String?
+  state              String?
+  taxId              String? @map("tax_id")
+  bankDetails        Json?   @map("bank_details")
+  tenantId           String  @map("tenant_id")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  farmers   Farmer[]
+  inventory Inventory[]
+  demands   Demand[]
+  purchaseOrders PurchaseOrder[]
+  produceListings ProduceListing[]
+  salesOrders SalesOrder[]
+
+  @@index([tenantId, deletedAt])
+  @@map("fpos")
+}
+
+// ─── VILLAGE ─────────────────────────────────────────────────────────────────
+
+model Village {
+  id        String  @id @default(uuid())
+  name      String
+  hindiName String? @map("hindi_name")
+  block     String?
+  district  String?
+  state     String?
+  pincode   String?
+  latitude  Float?
+  longitude Float?
+
+  farmers Farmer[]
+  @@map("villages")
+}
+
+// ─── FARMER ──────────────────────────────────────────────────────────────────
+
+model Farmer {
+  id           String  @id @default(uuid())
+  userId       String  @unique @map("user_id")
+  fpoId        String  @map("fpo_id")
+  membershipId String  @unique @map("membership_id")
+  villageId    String? @map("village_id")
+  address      String?
+  landholding  Float?
+  aadhaar      String?
+  pan          String?
+  bankAccount  Json?   @map("bank_account")
+  geoTag       Json?   @map("geo_tag")
+  isActive     Boolean @default(true) @map("is_active")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fpo             FPO               @relation(fields: [fpoId], references: [id])
+  village         Village?          @relation(fields: [villageId], references: [id])
+  crops           FarmerCrop[]
+  demands         Demand[]
+  produceListings ProduceListing[]
+  payments        Payment[]         @relation("FarmerPayments")
+
+  @@index([fpoId, isActive])
+  @@map("farmers")
+}
+
+// ─── CROPS ───────────────────────────────────────────────────────────────────
+
+model Crop {
+  id        String  @id @default(uuid())
+  name      String  @unique
+  hindiName String? @map("hindi_name")
+  category  String?
+  season    String?
+
+  farmerCrops     FarmerCrop[]
+  demandItems     DemandItem[]
+  produceListings ProduceListing[]
+  @@map("crops")
+}
+
+model FarmerCrop {
+  id        String @id @default(uuid())
+  farmerId  String @map("farmer_id")
+  cropId    String @map("crop_id")
+  acreage   Float?
+  season    String?
+  year      Int?
+
+  farmer Farmer @relation(fields: [farmerId], references: [id], onDelete: Cascade)
+  crop   Crop   @relation(fields: [cropId], references: [id])
+
+  @@unique([farmerId, cropId, season, year])
+  @@map("farmer_crops")
+}
+
+// ─── SUPPLIER ────────────────────────────────────────────────────────────────
+
+model Supplier {
+  id          String  @id @default(uuid())
+  userId      String  @unique @map("user_id")
+  companyName String  @map("company_name")
+  gstNumber   String? @map("gst_number")
+  address     String?
+  district    String?
+  state       String?
+  kycVerified Boolean @default(false) @map("kyc_verified")
+  rating      Float?  @default(0)
+  isActive    Boolean @default(true) @map("is_active")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  products       SupplierProduct[]
+  quotations     Quotation[]
+  purchaseOrders PurchaseOrder[]
+  payments       Payment[]         @relation("SupplierPayments")
+
+  @@map("suppliers")
+}
+
+model SupplierProduct {
+  id         String  @id @default(uuid())
+  supplierId String  @map("supplier_id")
+  name       String
+  sku        String?
+  category   String?
+  unit       String  @default("pcs")
+  unitPrice  Decimal @map("unit_price") @db.Decimal(12, 2)
+  minOrder   Int?    @map("min_order")
+  inStock    Boolean @default(true) @map("in_stock")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  supplier    Supplier     @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  poItems     POItem[]
+  quotationItems QuotationItem[]
+
+  @@index([supplierId, category])
+  @@map("supplier_products")
+}
+
+// ─── BUYER ───────────────────────────────────────────────────────────────────
+
+model Buyer {
+  id          String  @id @default(uuid())
+  userId      String  @unique @map("user_id")
+  companyName String? @map("company_name")
+  gstNumber   String? @map("gst_number")
+  address     String?
+  district    String?
+  state       String?
+  buyerType   String? @map("buyer_type")
+  isActive    Boolean @default(true) @map("is_active")
+
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  salesOrders SalesOrder[]
+  payments    Payment[]    @relation("BuyerPayments")
+
+  @@map("buyers")
+}
+
+// ─── DEMAND AGGREGATION ──────────────────────────────────────────────────────
+
+model Demand {
+  id        String       @id @default(uuid())
+  farmerId  String       @map("farmer_id")
+  fpoId     String       @map("fpo_id")
+  season    String?
+  status    DemandStatus @default(REQUESTED)
+  notes     String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  farmer Farmer       @relation(fields: [farmerId], references: [id])
+  fpo    FPO          @relation(fields: [fpoId], references: [id])
+  items  DemandItem[]
+
+  @@index([fpoId, status])
+  @@index([farmerId])
+  @@map("demands")
+}
+
+model DemandItem {
+  id         String  @id @default(uuid())
+  demandId   String  @map("demand_id")
+  cropId     String? @map("crop_id")
+  itemName   String  @map("item_name")
+  category   String
+  quantity   Float
+  unit       String  @default("kg")
+  notes      String?
+
+  demand Demand @relation(fields: [demandId], references: [id], onDelete: Cascade)
+  crop   Crop?  @relation(fields: [cropId], references: [id])
+
+  @@map("demand_items")
+}
+
+// ─── QUOTATION ───────────────────────────────────────────────────────────────
+
+model Quotation {
+  id           String  @id @default(uuid())
+  supplierId   String  @map("supplier_id")
+  referenceNo  String? @unique @map("reference_no")
+  validUntil   DateTime? @map("valid_until")
+  totalAmount  Decimal @default(0) @map("total_amount") @db.Decimal(14, 2)
+  status       String  @default("SUBMITTED")
+  notes        String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  supplier Supplier        @relation(fields: [supplierId], references: [id])
+  items    QuotationItem[]
+
+  @@index([supplierId, status])
+  @@map("quotations")
+}
+
+model QuotationItem {
+  id                String  @id @default(uuid())
+  quotationId       String  @map("quotation_id")
+  supplierProductId String  @map("supplier_product_id")
+  quantity          Float
+  unitPrice         Decimal @map("unit_price") @db.Decimal(12, 2)
+
+  quotation       Quotation       @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  supplierProduct SupplierProduct @relation(fields: [supplierProductId], references: [id])
+
+  @@map("quotation_items")
+}
+
+// ─── PURCHASE ORDERS ─────────────────────────────────────────────────────────
+
+model PurchaseOrder {
+  id           String   @id @default(uuid())
+  poNumber     String   @unique @map("po_number")
+  fpoId        String   @map("fpo_id")
+  supplierId   String   @map("supplier_id")
+  status       POStatus @default(DRAFT)
+  totalAmount  Decimal  @default(0) @map("total_amount") @db.Decimal(14, 2)
+  taxAmount    Decimal  @default(0) @map("tax_amount") @db.Decimal(14, 2)
+  deliveryDate DateTime? @map("delivery_date")
+  notes        String?
+  approvedBy   String?  @map("approved_by")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  fpo           FPO            @relation(fields: [fpoId], references: [id])
+  supplier      Supplier       @relation(fields: [supplierId], references: [id])
+  items         POItem[]
+  goodsReceipts GoodsReceipt[]
+  invoices      Invoice[]
+
+  @@index([fpoId, status])
+  @@index([supplierId])
+  @@map("purchase_orders")
+}
+
+model POItem {
+  id                String  @id @default(uuid())
+  purchaseOrderId   String  @map("purchase_order_id")
+  supplierProductId String  @map("supplier_product_id")
+  quantity          Float
+  unitPrice         Decimal @map("unit_price") @db.Decimal(12, 2)
+  receivedQty       Float   @default(0) @map("received_qty")
+
+  purchaseOrder   PurchaseOrder   @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  supplierProduct SupplierProduct @relation(fields: [supplierProductId], references: [id])
+
+  @@map("po_items")
+}
+
+// ─── GOODS RECEIPT ───────────────────────────────────────────────────────────
+
+model GoodsReceipt {
+  id              String @id @default(uuid())
+  purchaseOrderId String @map("purchase_order_id")
+  grnNumber       String @unique @map("grn_number")
+  receivedDate    DateTime @default(now()) @map("received_date")
+  receivedBy      String @map("received_by")
+  notes           String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  purchaseOrder PurchaseOrder    @relation(fields: [purchaseOrderId], references: [id])
+  items         GoodsReceiptItem[]
+
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id             String @id @default(uuid())
+  goodsReceiptId String @map("goods_receipt_id")
+  itemName       String @map("item_name")
+  expectedQty    Float  @map("expected_qty")
+  receivedQty    Float  @map("received_qty")
+  rejectedQty    Float  @default(0) @map("rejected_qty")
+  batchNumber    String? @map("batch_number")
+
+  goodsReceipt GoodsReceipt @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
+
+  @@map("goods_receipt_items")
+}
+
+// ─── INVENTORY ───────────────────────────────────────────────────────────────
+
+model Inventory {
+  id          String  @id @default(uuid())
+  fpoId       String  @map("fpo_id")
+  itemName    String  @map("item_name")
+  category    String?
+  unit        String  @default("pcs")
+  quantity    Float   @default(0)
+  batchNumber String? @map("batch_number")
+  expiryDate  DateTime? @map("expiry_date")
+  warehouse   String?
+  reorderLevel Float? @map("reorder_level")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  fpo            FPO             @relation(fields: [fpoId], references: [id])
+  stockMovements StockMovement[]
+
+  @@index([fpoId, category])
+  @@map("inventory")
+}
+
+model StockMovement {
+  id          String            @id @default(uuid())
+  inventoryId String            @map("inventory_id")
+  type        StockMovementType
+  quantity    Float
+  reason      String?
+  reference   String?
+  createdBy   String            @map("created_by")
+  createdAt   DateTime          @default(now()) @map("created_at")
+
+  inventory Inventory @relation(fields: [inventoryId], references: [id])
+
+  @@index([inventoryId, createdAt])
+  @@map("stock_movements")
+}
+
+// ─── PRODUCE LISTINGS (Forward Linkage) ──────────────────────────────────────
+
+model ProduceListing {
+  id            String  @id @default(uuid())
+  farmerId      String  @map("farmer_id")
+  fpoId         String  @map("fpo_id")
+  cropId        String  @map("crop_id")
+  quantity      Float
+  unit          String  @default("kg")
+  qualityGrade  String? @map("quality_grade")
+  pricePerUnit  Decimal @map("price_per_unit") @db.Decimal(12, 2)
+  available     Boolean @default(true)
+  harvestDate   DateTime? @map("harvest_date")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  farmer     Farmer      @relation(fields: [farmerId], references: [id])
+  fpo        FPO         @relation(fields: [fpoId], references: [id])
+  crop       Crop        @relation(fields: [cropId], references: [id])
+  salesItems SalesItem[]
+
+  @@index([fpoId, available])
+  @@map("produce_listings")
+}
+
+// ─── SALES ORDERS ────────────────────────────────────────────────────────────
+
+model SalesOrder {
+  id           String           @id @default(uuid())
+  orderNumber  String           @unique @map("order_number")
+  fpoId        String           @map("fpo_id")
+  buyerId      String           @map("buyer_id")
+  status       SalesOrderStatus @default(PENDING)
+  totalAmount  Decimal          @default(0) @map("total_amount") @db.Decimal(14, 2)
+  taxAmount    Decimal          @default(0) @map("tax_amount") @db.Decimal(14, 2)
+  dispatchDate DateTime?        @map("dispatch_date")
+  deliveryDate DateTime?        @map("delivery_date")
+  notes        String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  fpo      FPO         @relation(fields: [fpoId], references: [id])
+  buyer    Buyer       @relation(fields: [buyerId], references: [id])
+  items    SalesItem[]
+  invoices Invoice[]
+
+  @@index([fpoId, status])
+  @@index([buyerId])
+  @@map("sales_orders")
+}
+
+model SalesItem {
+  id               String  @id @default(uuid())
+  salesOrderId     String  @map("sales_order_id")
+  produceListingId String  @map("produce_listing_id")
+  quantity         Float
+  unitPrice        Decimal @map("unit_price") @db.Decimal(12, 2)
+
+  salesOrder     SalesOrder     @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
+  produceListing ProduceListing @relation(fields: [produceListingId], references: [id])
+
+  @@map("sales_items")
+}
+
+// ─── INVOICES ────────────────────────────────────────────────────────────────
+
+model Invoice {
+  id              String      @id @default(uuid())
+  invoiceNumber   String      @unique @map("invoice_number")
+  type            InvoiceType
+  purchaseOrderId String?     @map("purchase_order_id")
+  salesOrderId    String?     @map("sales_order_id")
+  subtotal        Decimal     @db.Decimal(14, 2)
+  taxAmount       Decimal     @default(0) @map("tax_amount") @db.Decimal(14, 2)
+  totalAmount     Decimal     @map("total_amount") @db.Decimal(14, 2)
+  dueDate         DateTime?   @map("due_date")
+  paidAmount      Decimal     @default(0) @map("paid_amount") @db.Decimal(14, 2)
+  status          PaymentStatus @default(PENDING)
+  fileUrl         String?     @map("file_url")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  purchaseOrder PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+  salesOrder    SalesOrder?    @relation(fields: [salesOrderId], references: [id])
+  payments      Payment[]
+
+  @@map("invoices")
+}
+
+// ─── PAYMENTS ────────────────────────────────────────────────────────────────
+
+model Payment {
+  id             String        @id @default(uuid())
+  invoiceId      String?       @map("invoice_id")
+  farmerId       String?       @map("farmer_id")
+  supplierId     String?       @map("supplier_id")
+  buyerId        String?       @map("buyer_id")
+  amount         Decimal       @db.Decimal(14, 2)
+  paymentMethod  String?       @map("payment_method")
+  paymentRef     String?       @map("payment_ref")
+  status         PaymentStatus @default(PENDING)
+  notes          String?
+  idempotencyKey String?       @unique @map("idempotency_key")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  invoice  Invoice?  @relation(fields: [invoiceId], references: [id])
+  farmer   Farmer?   @relation("FarmerPayments", fields: [farmerId], references: [id])
+  supplier Supplier? @relation("SupplierPayments", fields: [supplierId], references: [id])
+  buyer    Buyer?    @relation("BuyerPayments", fields: [buyerId], references: [id])
+  ledgerEntries Ledger[]
+
+  @@index([status])
+  @@map("payments")
+}
+
+// ─── LEDGER ──────────────────────────────────────────────────────────────────
+
+model Ledger {
+  id          String          @id @default(uuid())
+  paymentId   String?         @map("payment_id")
+  entityType  String          @map("entity_type")
+  entityId    String          @map("entity_id")
+  type        LedgerEntryType
+  amount      Decimal         @db.Decimal(14, 2)
+  balance     Decimal         @default(0) @db.Decimal(14, 2)
+  description String?
+  reference   String?
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  payment Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([entityType, entityId])
+  @@map("ledgers")
+}
+
+// ─── DOCUMENTS ───────────────────────────────────────────────────────────────
+
+model Document {
+  id         String       @id @default(uuid())
+  userId     String       @map("user_id")
+  type       DocumentType
+  fileName   String       @map("file_name")
+  fileUrl    String       @map("file_url")
+  fileSize   Int?         @map("file_size")
+  verified   Boolean      @default(false)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+  @@map("documents")
+}
+
+// ─── SYSTEM TABLES ───────────────────────────────────────────────────────────
+
+model Notification {
+  id       String           @id @default(uuid())
+  userId   String           @map("user_id")
+  tenantId String           @map("tenant_id")
+  title    String
+  message  String
+  read     Boolean          @default(false)
+  type     NotificationType @default(SYSTEM)
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, userId, read])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  tenantId  String   @map("tenant_id")
+  action    String
+  entity    String
+  entityId  String   @map("entity_id")
+  oldValue  Json?    @map("old_value")
+  newValue  Json?    @map("new_value")
+  ipAddress String?  @map("ip_address")
+  timestamp DateTime @default(now())
+
+  user   User   @relation(fields: [userId], references: [id])
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, userId, entity, timestamp])
+  @@map("audit_logs")
+}
+
+model QueueJob {
+  id       String @id @default(uuid())
+  name     String
+  data     Json
+  status   String @default("PENDING")
+  error    String?
+  tenantId String @map("tenant_id")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  runAt     DateTime? @map("run_at")
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([tenantId, status])
+  @@map("queue_jobs")
+}
+
+model SyncLog {
+  id        String     @id @default(uuid())
+  tenantId  String     @map("tenant_id")
+  modelName String
+  recordId  String
+  action    String
+  payload   Json?
+  status    SyncStatus @default(PENDING)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, modelName, recordId, status])
+  @@map("sync_logs")
+}

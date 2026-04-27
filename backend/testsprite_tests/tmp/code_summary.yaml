@@ -1,0 +1,33 @@
+tech_stack:
+  language: TypeScript
+  framework: Express.js
+  database: PostgreSQL (Prisma ORM)
+  cache_queue: Redis (BullMQ)
+  validation: Zod
+  authentication: JWT, OTP
+features:
+  - name: Authentication
+    description: User registration, login, JWT management, and OTP-based verification.
+    path: src/modules/auth
+  - name: SHG Management
+    description: Management of Self Help Groups.
+    path: src/modules/shgs
+  - name: FPO Management
+    description: Management of Farmer Producer Organizations.
+    path: src/modules/fpos
+  - name: Sync Service
+    description: Synchronization of data between mobile and backend.
+    path: src/modules/sync
+  - name: Products & Inventory
+    description: Product management and stock ledger tracking.
+    path: src/modules/products
+  - name: Notifications
+    description: Background notification processing via BullMQ.
+    path: src/modules/notifications
+  - name: Loans
+    description: Loan application and management workflows.
+    path: src/modules/loans
+server:
+  port: 5000
+  base_url: http://localhost:5000/api/v1
+  env: development
