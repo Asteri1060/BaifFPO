@@ -1,5 +1,5 @@
 import prisma from '../../config/db';
-import { NotFoundError } from '../../shared/utils/errors';
+import { NotFoundError, ValidationError } from '../../shared/utils/errors';
 import { logAudit } from '../../shared/utils/audit.helper';
 
 export class DemandService {
@@ -33,7 +33,7 @@ export class DemandService {
   }
 
   async list(filters: any) {
-    const where: any = {};
+    const where: any = { fpo: { tenantId: filters.tenantId } }; // REQUIRE tenant filter via fpo
     if (filters.fpoId) where.fpoId = filters.fpoId;
     if (filters.status) where.status = filters.status;
     if (filters.season) where.season = filters.season;
@@ -59,7 +59,16 @@ export class DemandService {
     };
   }
 
-  async getVillageAggregation(fpoId: string, season?: string) {
+  async getVillageAggregation(fpoId: string, tenantId: string, season?: string) {
+    // First verify FPO belongs to tenant
+    const fpo = await (prisma as any).fpo.findUnique({
+      where: { id: fpoId },
+      select: { tenantId: true }
+    });
+    if (!fpo || fpo.tenantId !== tenantId) {
+      throw new NotFoundError('FPO not found or access denied');
+    }
+
     const where: any = { fpoId };
     if (season) where.season = season;
 
@@ -92,7 +101,16 @@ export class DemandService {
     return Object.values(aggregation);
   }
 
-  async getByUserId(userId: string) {
+  async getByUserId(userId: string, tenantId: string) {
+    // First verify user belongs to tenant
+    const user = await (prisma as any).user.findUnique({
+      where: { id: userId },
+      select: { tenantId: true }
+    });
+    if (!user || user.tenantId !== tenantId) {
+      throw new NotFoundError('User not found or access denied');
+    }
+
     const farmer = await (prisma as any).farmer.findUnique({ where: { userId } });
     if (!farmer) throw new NotFoundError('Farmer profile not found');
 
@@ -103,21 +121,55 @@ export class DemandService {
     });
   }
 
-  async getById(id: string) {
+  async getById(id: string, tenantId: string) {
     const demand = await (prisma as any).demand.findUnique({
       where: { id },
       include: {
         items: { include: { crop: true } },
-        farmer: { include: { user: { select: { name: true } }, village: true } },
+        farmer: { 
+          include: { 
+            user: { select: { name: true } }, 
+            fpo: { select: { tenantId: true } } // Check tenant via FPO
+          } 
+        },
       },
     });
     if (!demand) throw new NotFoundError('Demand not found');
+    
+    // Tenant isolation: check farmer's FPO belongs to same tenant
+    if (demand.farmer?.fpo?.tenantId !== tenantId) {
+      throw new NotFoundError('Demand not found or access denied');
+    }
+    
     return demand;
   }
 
-  async updateStatus(id: string, status: string, actorId: string) {
+  async updateStatus(id: string, status: string, actorId: string, tenantId: string) {
     const demand = await (prisma as any).demand.findUnique({ where: { id } });
     if (!demand) throw new NotFoundError('Demand not found');
+    
+    // Tenant check via farmer's FPO
+    const farmer = await (prisma as any).farmer.findUnique({
+      where: { id: demand.farmerId },
+      include: { fpo: { select: { tenantId: true } } }
+    });
+    if (!farmer || !farmer.fpo || farmer.fpo.tenantId !== tenantId) {
+      throw new NotFoundError('Demand not found or access denied');
+    }
+
+    // Validate status transition
+    const validTransitions = {
+      'REQUESTED': ['APPROVED', 'CANCELLED', 'REJECTED'],
+      'APPROVED': ['ORDERED', 'CANCELLED'],
+      'ORDERED': ['DELIVERED', 'CANCELLED'],
+      'DELIVERED': [],
+      'REJECTED': ['REQUESTED'], // Can be re-requested
+      'CANCELLED': [],
+    };
+    const allowed = (validTransitions[demand.status as keyof typeof validTransitions] || []) as string[];
+    if (!allowed.includes(status)) {
+      throw new ValidationError(`Invalid status transition from ${demand.status} to ${status}`);
+    }
 
     const updated = await (prisma as any).demand.update({
       where: { id },
@@ -127,7 +179,7 @@ export class DemandService {
 
     await logAudit({
       actorId,
-      tenantId: 'system',
+      tenantId,
       action: 'UPDATE_DEMAND_STATUS',
       entity: 'Demand',
       entityId: id,

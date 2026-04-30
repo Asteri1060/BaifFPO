@@ -20,28 +20,34 @@ export class DemandController {
       fpoId: fpoId as string,
       status: status as string,
       season: season as string,
+      tenantId: req.user!.tenantId, // ADD TENANT FILTER
     });
     return successResponse(res, 'Demands retrieved', result.data, 200, result.meta);
   });
 
   getAggregation = asyncHandler(async (req: AuthRequest, res: Response) => {
     const { fpoId, season } = req.query;
-    const data = await service.getVillageAggregation(fpoId as string, season as string);
+    const data = await service.getVillageAggregation(fpoId as string, req.user!.tenantId, season as string);
     return successResponse(res, 'Demand aggregation retrieved', data);
   });
 
   myDemands = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const demands = await service.getByUserId(req.user!.id);
+    const demands = await service.getByUserId(req.user!.id, req.user!.tenantId);
     return successResponse(res, 'My demands retrieved', demands);
   });
 
   getById = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const demand = await service.getById(req.params.id as string);
+    const demand = await service.getById(req.params.id as string, req.user!.tenantId);
     return successResponse(res, 'Demand details retrieved', demand);
   });
 
   updateStatus = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const demand = await service.updateStatus(req.params.id as string, req.body.status, req.user!.id);
+    const demand = await service.updateStatus(
+      req.params.id as string, 
+      req.body.status, 
+      req.user!.id, 
+      req.user!.tenantId
+    );
     return successResponse(res, 'Demand status updated', demand);
   });
 }

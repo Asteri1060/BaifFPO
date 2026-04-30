@@ -22,9 +22,11 @@ export class NotificationsController {
   });
 
   markAsRead = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const { id } = req.params;
-    await notificationsService.markRead(id as any);
-    return successResponse(res, 'Notification marked as read');
+    const userId = req.user?.id;
+    const tenantId = req.user?.tenantId;
+    if (!userId || !tenantId) return res.status(401).json({ success: false });
+    const notification = await notificationsService.markRead(req.params.id as string, userId, tenantId);
+    return successResponse(res, 'Notification marked as read', notification);
   });
 
   markAllAsRead = asyncHandler(async (req: AuthRequest, res: Response) => {

@@ -1,22 +1,57 @@
 import prisma from '../../config/db';
 
 export class DashboardService {
-  async getCeoDashboard() {
+  async getCeoDashboard(tenantId: string) {
     const [
       totalFarmers, activeFarmers, totalBuyers, totalSuppliers,
       openSalesOrders, pendingPOs, totalRevenue, outstandingPayments,
       recentDemands, demandTrends,
     ] = await Promise.all([
-      (prisma as any).farmer.count(),
-      (prisma as any).farmer.count({ where: { isActive: true } }),
-      (prisma as any).buyer.count(),
-      (prisma as any).supplier.count(),
-      (prisma as any).salesOrder.count({ where: { status: { in: ['PENDING', 'CONFIRMED', 'DISPATCHED'] } } }),
-      (prisma as any).purchaseOrder.count({ where: { status: { in: ['DRAFT', 'SENT'] } } }),
-      (prisma as any).payment.aggregate({ _sum: { amount: true }, where: { status: 'COMPLETED', buyerId: { not: null } } }),
-      (prisma as any).invoice.aggregate({ _sum: { totalAmount: true }, where: { status: { in: ['PENDING', 'PARTIAL'] } } }),
-      (prisma as any).demand.count({ where: { status: 'REQUESTED' } }),
-      (prisma as any).demand.groupBy({ by: ['status'], _count: true }),
+      prisma.farmer.count({ where: { deletedAt: null, fpo: { tenantId } } }),
+      prisma.farmer.count({ where: { isActive: true, deletedAt: null, fpo: { tenantId } } }),
+      prisma.buyer.count({ where: { user: { tenantId } } }),
+      prisma.supplier.count({ where: { user: { tenantId } } }),
+      prisma.salesOrder.count({ 
+        where: { 
+          status: { in: ['PENDING', 'CONFIRMED', 'DISPATCHED'] },
+          fpo: { tenantId }
+        } 
+      }),
+      prisma.purchaseOrder.count({ 
+        where: { 
+          status: { in: ['DRAFT', 'SENT'] },
+          supplier: { user: { tenantId } }
+        } 
+      }),
+      prisma.payment.aggregate({ 
+        _sum: { amount: true }, 
+        where: { 
+          status: 'COMPLETED', 
+          buyerId: { not: null },
+          buyer: { user: { tenantId } } 
+        } 
+      }),
+      prisma.invoice.aggregate({ 
+        _sum: { totalAmount: true }, 
+        where: { 
+          status: { in: ['PENDING', 'PARTIAL'] },
+          OR: [
+            { salesOrder: { fpo: { tenantId } } },
+            { purchaseOrder: { fpo: { tenantId } } }
+          ]
+        } 
+      }),
+      prisma.demand.count({ 
+        where: { 
+          status: 'REQUESTED',
+          fpo: { tenantId }
+        } 
+      }),
+      prisma.demand.groupBy({ 
+        by: ['status'], 
+        where: { fpo: { tenantId } },
+        _count: true 
+      }),
     ]);
 
     return {
@@ -33,29 +68,52 @@ export class DashboardService {
     };
   }
 
-  async getOperationsDashboard() {
+  async getOperationsDashboard(tenantId: string) {
     const [
-      pendingDeliveries, inventoryAlerts, procurementPipeline,
-      recentOrders, recentGRNs,
+      pendingDeliveries,
+      inventoryAlerts,
+      procurementPipeline,
+      recentOrders,
+      recentGRNs,
     ] = await Promise.all([
-      (prisma as any).salesOrder.count({ where: { status: 'DISPATCHED' } }),
-      (prisma as any).inventory.findMany({
-        where: { reorderLevel: { not: null } },
+      prisma.salesOrder.count({ 
+        where: { status: 'DISPATCHED', fpo: { tenantId } } 
+      }),
+      prisma.inventory.findMany({
+        where: { 
+          reorderLevel: { not: null },
+          fpo: { tenantId } 
+        },
         select: { id: true, itemName: true, quantity: true, reorderLevel: true },
       }),
-      (prisma as any).purchaseOrder.findMany({
-        where: { status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] } },
+      prisma.purchaseOrder.findMany({
+        where: { 
+          status: { in: ['DRAFT', 'SENT', 'ACCEPTED'] },
+          supplier: { user: { tenantId } }
+        },
         take: 10,
         orderBy: { createdAt: 'desc' },
-        include: { supplier: { include: { user: { select: { name: true } } } } },
+        include: { 
+          supplier: { include: { user: { select: { name: true } } } } 
+        },
       }),
-      (prisma as any).salesOrder.findMany({
-        take: 10, orderBy: { createdAt: 'desc' },
-        include: { buyer: { include: { user: { select: { name: true } } } } },
+      prisma.salesOrder.findMany({
+        take: 10,
+        orderBy: { createdAt: 'desc' },
+        where: { fpo: { tenantId } },
+        include: { 
+          buyer: { include: { user: { select: { name: true } } } } 
+        },
       }),
-      (prisma as any).goodsReceipt.findMany({
-        take: 5, orderBy: { createdAt: 'desc' },
-        include: { purchaseOrder: { select: { poNumber: true } } },
+      prisma.goodsReceipt.findMany({
+        take: 5,
+        orderBy: { createdAt: 'desc' },
+        where: { purchaseOrder: { supplier: { user: { tenantId } } } },
+        include: { 
+          purchaseOrder: { 
+            select: { poNumber: true } 
+          } 
+        },
       }),
     ]);
 
@@ -71,17 +129,26 @@ export class DashboardService {
     };
   }
 
-  async getFarmerReport(fpoId?: string, startDate?: string, endDate?: string) {
-    const where: any = {};
+  async getFarmerReport(tenantId: string, fpoId?: string, startDate?: string, endDate?: string) {
+    const where: any = { fpo: { tenantId } };
     if (fpoId) where.fpoId = fpoId;
+    // Optional date filtering could be added on createdAt
 
-    const farmers = await (prisma as any).farmer.findMany({
+    const farmers = await prisma.farmer.findMany({
       where,
       include: {
         user: { select: { name: true, mobile: true } },
         village: { select: { name: true } },
         demands: { select: { status: true } },
-        payments: { select: { amount: true, status: true } },
+        payments: { 
+          where: {
+            createdAt: {
+              gte: startDate ? new Date(startDate) : undefined,
+              lte: endDate ? new Date(endDate) : undefined,
+            }
+          },
+          select: { amount: true, status: true } 
+        },
       },
     });
 
@@ -92,19 +159,26 @@ export class DashboardService {
       village: f.village?.name,
       totalDemands: f.demands.length,
       totalPayments: f.payments.filter((p: any) => p.status === 'COMPLETED').length,
-      totalAmount: f.payments.filter((p: any) => p.status === 'COMPLETED').reduce((sum: number, p: any) => sum + parseFloat(p.amount), 0),
+      totalAmount: f.payments.filter((p: any) => p.status === 'COMPLETED')
+        .reduce((sum: number, p: any) => sum + parseFloat(p.amount.toString()), 0),
     }));
   }
 
-  async getCropSalesReport(fpoId?: string) {
-    const where: any = {};
+  async getCropSalesReport(tenantId: string, fpoId?: string) {
+    const where: any = { fpo: { tenantId } };
     if (fpoId) where.fpoId = fpoId;
 
-    const listings = await (prisma as any).produceListing.findMany({
+    const listings = await prisma.produceListing.findMany({
       where,
       include: {
         crop: true,
-        salesItems: { include: { salesOrder: { select: { status: true, totalAmount: true } } } },
+        salesItems: { 
+          include: { 
+            salesOrder: { 
+              select: { status: true, totalAmount: true } 
+            } 
+          } 
+        },
       },
     });
 
@@ -115,19 +189,21 @@ export class DashboardService {
       if (!cropMap[cropName]) cropMap[cropName] = { crop: cropName, totalListed: 0, totalSold: 0, revenue: 0 };
       cropMap[cropName].totalListed += l.quantity;
       for (const si of l.salesItems) {
-        cropMap[cropName].totalSold += si.quantity;
-        cropMap[cropName].revenue += parseFloat(si.unitPrice) * si.quantity;
+        if (si.salesOrder && si.salesOrder.status === 'DELIVERED') {
+          cropMap[cropName].totalSold += si.quantity;
+          cropMap[cropName].revenue += parseFloat(si.unitPrice.toString()) * si.quantity;
+        }
       }
     }
 
     return Object.values(cropMap);
   }
 
-  async getProcurementReport(fpoId?: string) {
-    const where: any = {};
+  async getProcurementReport(tenantId: string, fpoId?: string) {
+    const where: any = { supplier: { user: { tenantId } } };
     if (fpoId) where.fpoId = fpoId;
 
-    return (prisma as any).purchaseOrder.findMany({
+    return prisma.purchaseOrder.findMany({
       where,
       include: {
         supplier: { include: { user: { select: { name: true } } } },
@@ -138,10 +214,12 @@ export class DashboardService {
     });
   }
 
-  async getVillagePerformance() {
-    const villages = await (prisma as any).village.findMany({
+  async getVillagePerformance(tenantId: string) {
+    const villages = await prisma.village.findMany({
+      where: { farmers: { some: { fpo: { tenantId } } } }, // Only villages belonging to tenant's FPOs
       include: {
         farmers: {
+          where: { fpo: { tenantId } },
           include: {
             demands: { select: { status: true } },
             produceListings: { select: { quantity: true, pricePerUnit: true } },
@@ -159,3 +237,6 @@ export class DashboardService {
     }));
   }
 }
+
+export const dashboardService = new DashboardService();
+export default dashboardService;

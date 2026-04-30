@@ -1,41 +1,124 @@
 import prisma from '../../config/db';
-import { NotFoundError } from '../../shared/utils/errors';
+import { NotFoundError, ValidationError } from '../../shared/utils/errors';
 import { logAudit } from '../../shared/utils/audit.helper';
 
 export class SalesService {
   async createOrder(userId: string, input: any) {
     const buyer = await (prisma as any).buyer.findUnique({ where: { userId } });
-    const orderNumber = `SO-${Date.now()}`;
+    if (!buyer) throw new NotFoundError('Buyer profile not found');
 
-    // Calculate total
+    const orderNumber = `SO-${Date.now()}`;
+    const tenantId = buyer.tenantId; // Use buyer's tenant for isolation
+
+    // Validate each produce listing: exists, available, sufficient quantity, same tenant
     let totalAmount = 0;
+    // Store listing per item so the correct one is used inside the transaction
+    const orderItems: Array<{
+      produceListingId: string;
+      quantity: number;
+      unitPrice: any;
+      listingQuantity: number;
+    }> = [];
+
     for (const item of input.items) {
-      const listing = await (prisma as any).produceListing.findUnique({ where: { id: item.produceListingId } });
-      if (listing) totalAmount += parseFloat(listing.pricePerUnit) * item.quantity;
+      const listing = await (prisma as any).produceListing.findUnique({
+        where: { id: item.produceListingId },
+        include: { farmer: { include: { fpo: { select: { tenantId: true } } } } }
+      });
+
+      if (!listing) {
+        throw new NotFoundError(`Produce listing ${item.produceListingId} not found`);
+      }
+
+      // Tenant isolation: producer's FPO must belong to same tenant as buyer
+      if (listing.farmer?.fpo?.tenantId !== tenantId) {
+        throw new NotFoundError('Produce listing not available');
+      }
+
+      // Availability check
+      if (!listing.available) {
+        throw new ValidationError(`Produce ${listing.id} is not available for sale`);
+      }
+
+      // Quantity check
+      if (item.quantity > listing.quantity) {
+        throw new ValidationError(`Insufficient quantity for ${listing.id}. Requested: ${item.quantity}, Available: ${listing.quantity}`);
+      }
+
+      const unitPrice = listing.pricePerUnit;
+      totalAmount += parseFloat(unitPrice) * item.quantity;
+
+      // FIX: store per-item listing quantity so transaction uses the correct value
+      orderItems.push({
+        produceListingId: item.produceListingId,
+        quantity: item.quantity,
+        unitPrice,
+        listingQuantity: listing.quantity,
+      });
     }
 
-    return (prisma as any).salesOrder.create({
-      data: {
-        orderNumber,
-        fpoId: input.fpoId,
-        buyerId: buyer?.id || input.buyerId,
-        totalAmount,
-        taxAmount: input.taxAmount || 0,
-        notes: input.notes,
-        items: {
-          create: input.items.map((item: any) => ({
+    // Create order within transaction
+    return (prisma as any).$transaction(async (tx: any) => {
+      const order = await tx.salesOrder.create({
+        data: {
+          orderNumber,
+          fpoId: input.fpoId,
+          buyerId: buyer.id,
+          totalAmount,
+          taxAmount: input.taxAmount || 0,
+          notes: input.notes,
+          status: 'PENDING',
+          tenantId,
+        },
+        include: { buyer: true },
+      });
+
+      // Create order items and reduce produce quantity atomically
+      for (const item of orderItems) {
+        // Dynamic state re-evaluation inside the transaction to avoid TOCTOU
+        const listingInTx = await tx.produceListing.findUnique({
+          where: { id: item.produceListingId },
+        });
+
+        if (!listingInTx) {
+          throw new NotFoundError(`Produce listing ${item.produceListingId} not found`);
+        }
+        if (!listingInTx.available) {
+          throw new ValidationError(`Produce ${listingInTx.id} is not available for sale`);
+        }
+        if (item.quantity > listingInTx.quantity) {
+          throw new ValidationError(`Insufficient quantity for ${listingInTx.id}. Requested: ${item.quantity}, Available: ${listingInTx.quantity}`);
+        }
+
+        await tx.salesItem.create({
+          data: {
+            salesOrderId: order.id,
             produceListingId: item.produceListingId,
             quantity: item.quantity,
             unitPrice: item.unitPrice,
-          })),
-        },
-      },
-      include: { items: { include: { produceListing: { include: { crop: true } } } }, buyer: true },
+          },
+        });
+
+        const newQuantity = listingInTx.quantity - item.quantity;
+        await tx.produceListing.update({
+          where: { id: item.produceListingId },
+          data: {
+            quantity: newQuantity,
+            available: newQuantity > 0,
+          },
+        });
+      }
+
+      return order;
     });
   }
 
   async listOrders(filters: any) {
-    const where: any = {};
+    // FIX: validate tenantId is present before building query
+    if (!filters.tenantId) {
+      throw new ValidationError('tenantId is required for listing orders');
+    }
+    const where: any = { tenantId: filters.tenantId };
     if (filters.fpoId) where.fpoId = filters.fpoId;
     if (filters.status) where.status = filters.status;
     if (filters.buyerId) where.buyerId = filters.buyerId;

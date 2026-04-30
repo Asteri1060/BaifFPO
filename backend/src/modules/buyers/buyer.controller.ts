@@ -19,22 +19,22 @@ export class BuyerController {
   });
 
   getById = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const buyer = await service.getById(req.params.id as string);
+    const buyer = await service.getById(req.params.id as string, req.user!.tenantId);
     return successResponse(res, 'Buyer details retrieved', buyer);
   });
 
   update = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const buyer = await service.update(req.params.id as string, req.body);
+    const buyer = await service.update(req.params.id as string, req.body, req.user!.tenantId);
     return successResponse(res, 'Buyer updated', buyer);
   });
 
   getOrders = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const orders = await service.getOrders(req.params.id as string);
+    const orders = await service.getOrders(req.params.id as string, req.user!.tenantId);
     return successResponse(res, 'Buyer orders retrieved', orders);
   });
 
   getPayments = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const payments = await service.getPayments(req.params.id as string);
+    const payments = await service.getPayments(req.params.id as string, req.user!.tenantId);
     return successResponse(res, 'Buyer payments retrieved', payments);
   });
 }

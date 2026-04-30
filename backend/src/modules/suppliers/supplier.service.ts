@@ -1,135 +1,271 @@
 import prisma from '../../config/db';
-import bcrypt from 'bcrypt';
-import { NotFoundError, ConflictError } from '../../shared/utils/errors';
-import { logAudit } from '../../shared/utils/audit.helper';
+import { NotFoundError, ValidationError } from '../../shared/utils/errors';
 import { v4 as uuidv4 } from 'uuid';
+import { logAudit } from '../../shared/utils/audit.helper';
 
 export class SupplierService {
-  async register(input: any, tenantId: string, actorId: string) {
-    const existing = await (prisma as any).user.findUnique({ where: { mobile: input.mobile } });
-    if (existing) throw new ConflictError('Mobile number already registered');
-
-    const hashedPwd = await bcrypt.hash(input.password || uuidv4().slice(0, 8), 12);
-
-    return (prisma as any).$transaction(async (tx: any) => {
-      const user = await tx.user.create({
-        data: {
-          mobile: input.mobile,
-          name: input.name,
-          email: input.email,
-          password: hashedPwd,
-          tenantId,
-          roles: {
-            create: { role: { connectOrCreate: { where: { name: 'SUPPLIER' }, create: { name: 'SUPPLIER' } } } },
-          },
-        },
-      });
-
-      const supplier = await tx.supplier.create({
-        data: {
-          userId: user.id,
-          companyName: input.companyName,
-          gstNumber: input.gstNumber,
-          address: input.address,
-          district: input.district,
-          state: input.state,
-        },
-        include: { user: { select: { id: true, name: true, mobile: true } } },
-      });
-
-      await logAudit({ actorId, tenantId, action: 'REGISTER_SUPPLIER', entity: 'Supplier', entityId: supplier.id });
-      return supplier;
+  async getProfile(userId: string) {
+    const supplier = await (prisma as any).supplier.findUnique({
+      where: { userId },
+      include: { user: { select: { name: true, mobile: true, email: true } }, products: true },
     });
+    if (!supplier) throw new NotFoundError('Supplier profile not found');
+    return supplier;
   }
 
-  async list(page: number, limit: number, search?: string) {
-    const where: any = {};
-    if (search) {
-      where.OR = [
-        { companyName: { contains: search, mode: 'insensitive' } },
-        { user: { name: { contains: search, mode: 'insensitive' } } },
-      ];
+  async getProfileBySupplierId(supplierId: string, tenantId: string) {
+    const supplier = await (prisma as any).supplier.findUnique({
+      where: { id: supplierId },
+      include: { user: { select: { name: true, mobile: true, email: true } } },
+    });
+    if (!supplier || supplier.tenantId !== tenantId) {
+      throw new NotFoundError('Supplier profile not found or access denied');
     }
-    const skip = (page - 1) * limit;
-    const [data, total] = await Promise.all([
-      (prisma as any).supplier.findMany({
-        where, skip, take: limit,
-        include: { user: { select: { id: true, name: true, mobile: true } }, _count: { select: { products: true } } },
-        orderBy: { createdAt: 'desc' },
-      }),
-      (prisma as any).supplier.count({ where }),
-    ]);
-    return { data, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } };
+    return supplier;
   }
 
-  async getById(id: string) {
-    const s = await (prisma as any).supplier.findUnique({
-      where: { id },
-      include: { user: { select: { id: true, name: true, mobile: true, email: true } }, products: true },
-    });
-    if (!s) throw new NotFoundError('Supplier not found');
-    return s;
-  }
+  async updateProfile(userId: string, data: any) {
+    const supplier = await (prisma as any).supplier.findUnique({ where: { userId } });
+    if (!supplier) throw new NotFoundError('Supplier profile not found');
 
-  async update(id: string, data: any) {
-    return (prisma as any).supplier.update({ where: { id }, data });
-  }
-
-  async addProduct(supplierId: string, input: any) {
-    return (prisma as any).supplierProduct.create({
-      data: { supplierId, ...input },
+    return (prisma as any).supplier.update({
+      where: { userId },
+      data: {
+        companyName: data.companyName,
+        address: data.address,
+        pincode: data.pincode,
+        gstNumber: data.gstNumber,
+        bankAccount: data.bankAccount,
+        ifscCode: data.ifscCode,
+      },
     });
   }
 
-  async getProducts(supplierId: string) {
+  async listProducts(supplierId: string, tenantId: string) {
+    // Verify supplier belongs to tenant before listing
+    const supplier = await (prisma as any).supplier.findUnique({
+      where: { id: supplierId },
+      select: { tenantId: true }
+    });
+    if (!supplier || supplier.tenantId !== tenantId) {
+      throw new NotFoundError('Supplier not found or access denied');
+    }
+
     return (prisma as any).supplierProduct.findMany({
       where: { supplierId },
+      include: { crop: true },
+    });
+  }
+
+  async addProduct(userId: string, input: any, tenantId: string) {
+    const supplier = await (prisma as any).supplier.findUnique({ where: { userId } });
+    if (!supplier) throw new NotFoundError('Supplier profile not found');
+
+    if (supplier.tenantId !== tenantId) {
+      throw new NotFoundError('Supplier not found or access denied');
+    }
+
+    // FIX: validate unitPrice positivity before persisting
+    if (input.unitPrice === undefined || input.unitPrice === null) {
+      throw new ValidationError('unitPrice is required');
+    }
+    const unitPriceNum = parseFloat(input.unitPrice);
+    if (isNaN(unitPriceNum) || unitPriceNum < 0) {
+      throw new ValidationError('unitPrice must be a non-negative number');
+    }
+
+    // FIX: validate validUntil is a real future date if provided
+    if (input.validUntil !== undefined && input.validUntil !== null) {
+      const dateVal = new Date(input.validUntil);
+      if (isNaN(dateVal.getTime())) {
+        throw new ValidationError('validUntil must be a valid date string');
+      }
+      if (dateVal <= new Date()) {
+        throw new ValidationError('validUntil must be a future date');
+      }
+    }
+
+    return (prisma as any).supplierProduct.create({
+      data: {
+        supplierId: supplier.id,
+        cropId: input.cropId,
+        productName: input.productName,
+        description: input.description,
+        unitPrice: unitPriceNum,
+        unit: input.unit,
+        minOrderQuantity: input.minOrderQuantity || 1,
+        availableQuantity: input.availableQuantity,
+        validUntil: input.validUntil ? new Date(input.validUntil) : undefined,
+        isActive: true,
+      },
+    });
+  }
+
+  async updateProduct(productId: string, userId: string, data: any, tenantId: string) {
+    const product = await (prisma as any).supplierProduct.findUnique({
+      where: { id: productId },
+      include: { supplier: { select: { userId: true, tenantId: true } } },
+    });
+
+    if (!product || product.supplier?.tenantId !== tenantId) {
+      throw new NotFoundError('Product not found or access denied');
+    }
+    if (product.supplier?.userId !== userId) {
+      throw new NotFoundError('Product not found or access denied');
+    }
+
+    if (data.unitPrice !== undefined) {
+      const up = parseFloat(data.unitPrice);
+      if (isNaN(up) || up < 0) throw new ValidationError('unitPrice must be a non-negative number');
+      data.unitPrice = up;
+    }
+
+    if (data.validUntil !== undefined && data.validUntil !== null) {
+      const dv = new Date(data.validUntil);
+      if (isNaN(dv.getTime())) throw new ValidationError('validUntil must be a valid date');
+      if (dv <= new Date()) throw new ValidationError('validUntil must be a future date');
+      data.validUntil = dv;
+    }
+
+    return (prisma as any).supplierProduct.update({ where: { id: productId }, data });
+  }
+
+  async deleteProduct(productId: string, userId: string, tenantId: string) {
+    const product = await (prisma as any).supplierProduct.findUnique({
+      where: { id: productId },
+      include: { supplier: { select: { userId: true, tenantId: true } } },
+    });
+
+    if (!product || product.supplier?.tenantId !== tenantId) {
+      throw new NotFoundError('Product not found or access denied');
+    }
+    if (product.supplier?.userId !== userId) {
+      throw new NotFoundError('Product not found or access denied');
+    }
+
+    return (prisma as any).supplierProduct.delete({ where: { id: productId } });
+  }
+
+  async createQuotation(userId: string, input: any, tenantId: string) {
+    const supplier = await (prisma as any).supplier.findUnique({ where: { userId } });
+    if (!supplier) throw new NotFoundError('Supplier profile not found');
+    if (supplier.tenantId !== tenantId) {
+      throw new NotFoundError('Supplier not found or access denied');
+    }
+
+    if (!Array.isArray(input.items) || input.items.length === 0) {
+      throw new ValidationError('Items cannot be empty');
+    }
+
+    if (input.validUntil !== undefined && input.validUntil !== null) {
+      const dv = new Date(input.validUntil);
+      if (isNaN(dv.getTime())) throw new ValidationError('validUntil must be a valid date');
+      if (dv <= new Date()) throw new ValidationError('validUntil must be a future date');
+    }
+
+    // FIX: replace Date.now()-only refNo with UUID to prevent collision under concurrency
+    const refNo = `QT-${uuidv4()}`;
+    let totalAmount = 0;
+
+    for (const item of input.items) {
+      if (item.quantity <= 0) throw new ValidationError('Quotation item quantity must be positive');
+      if (item.unitPrice < 0) throw new ValidationError('Quotation item unitPrice cannot be negative');
+      totalAmount += item.unitPrice * item.quantity;
+    }
+
+    return (prisma as any).quotation.create({
+      data: {
+        refNo,
+        supplierId: supplier.id,
+        demandId: input.demandId,
+        notes: input.notes,
+        validUntil: input.validUntil ? new Date(input.validUntil) : undefined,
+        totalAmount,
+        status: 'PENDING',
+        items: {
+          create: input.items.map((item: any) => ({
+            productName: item.productName,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            totalPrice: item.unitPrice * item.quantity,
+            unit: item.unit,
+          })),
+        },
+      },
+      include: { items: true },
+    });
+  }
+
+  async listQuotations(supplierId: string, tenantId: string) {
+    // Verify supplier belongs to tenant
+    const supplier = await (prisma as any).supplier.findUnique({
+      where: { id: supplierId },
+      select: { tenantId: true }
+    });
+    if (!supplier || supplier.tenantId !== tenantId) {
+      throw new NotFoundError('Supplier not found or access denied');
+    }
+
+    return (prisma as any).quotation.findMany({
+      where: { supplierId },
+      include: { items: true },
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  async updateProduct(productId: string, data: any) {
-    return (prisma as any).supplierProduct.update({ where: { id: productId }, data });
-  }
-
-  async submitQuotation(userId: string, input: any) {
-    const supplier = await (prisma as any).supplier.findUnique({ where: { userId } });
-    if (!supplier) throw new NotFoundError('Supplier profile not found');
-
-    const refNo = `QT-${Date.now()}`;
-    return (prisma as any).quotation.create({
-      data: {
-        supplierId: supplier.id,
-        referenceNo: refNo,
-        validUntil: input.validUntil,
-        totalAmount: input.totalAmount || 0,
-        notes: input.notes,
-        items: {
-          create: input.items.map((item: any) => ({
-            supplierProductId: item.supplierProductId,
-            quantity: item.quantity,
-            unitPrice: item.unitPrice,
-          })),
-        },
-      },
-      include: { items: { include: { supplierProduct: true } } },
+  async getQuotation(id: string, tenantId: string) {
+    const q = await (prisma as any).quotation.findUnique({
+      where: { id },
+      include: { items: true, supplier: { select: { tenantId: true } } },
     });
+    if (!q || q.supplier?.tenantId !== tenantId) {
+      throw new NotFoundError('Quotation not found or access denied');
+    }
+    return q;
   }
 
-  async listQuotations(filters: any) {
-    const where: any = {};
-    if (filters.supplierId) where.supplierId = filters.supplierId;
-    if (filters.status) where.status = filters.status;
+  async approveQuotation(id: string, tenantId: string, actorId: string) {
+    const q = await (prisma as any).quotation.findUnique({
+      where: { id },
+      include: { supplier: { select: { tenantId: true } } },
+    });
+    if (!q || q.supplier?.tenantId !== tenantId) {
+      throw new NotFoundError('Quotation not found or access denied');
+    }
+    if (q.status !== 'PENDING') {
+      throw new ValidationError(`Cannot approve quotation in status: ${q.status}`);
+    }
 
-    const skip = (filters.page - 1) * filters.limit;
-    const [data, total] = await Promise.all([
-      (prisma as any).quotation.findMany({
-        where, skip, take: filters.limit,
-        include: { supplier: { include: { user: { select: { name: true } } } }, items: true },
-        orderBy: { createdAt: 'desc' },
-      }),
-      (prisma as any).quotation.count({ where }),
-    ]);
-    return { data, meta: { page: filters.page, limit: filters.limit, total, totalPages: Math.ceil(total / filters.limit) } };
+    const updated = await (prisma as any).quotation.update({
+      where: { id },
+      data: { status: 'APPROVED' },
+    });
+
+    await logAudit({ actorId, tenantId, action: 'APPROVE_QUOTATION', entity: 'Quotation', entityId: id });
+    return updated;
+  }
+
+  async rejectQuotation(id: string, tenantId: string, actorId: string) {
+    const q = await (prisma as any).quotation.findUnique({
+      where: { id },
+      include: { supplier: { select: { tenantId: true } } },
+    });
+    if (!q || q.supplier?.tenantId !== tenantId) {
+      throw new NotFoundError('Quotation not found or access denied');
+    }
+    if (q.status !== 'PENDING') {
+      throw new ValidationError(`Cannot reject quotation in status: ${q.status}`);
+    }
+
+    const updated = await (prisma as any).quotation.update({
+      where: { id },
+      data: { status: 'REJECTED' },
+    });
+
+    await logAudit({ actorId, tenantId, action: 'REJECT_QUOTATION', entity: 'Quotation', entityId: id });
+    return updated;
   }
 }
+
+export const supplierService = new SupplierService();
+export default supplierService;

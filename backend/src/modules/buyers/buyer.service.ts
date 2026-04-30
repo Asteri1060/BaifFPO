@@ -1,17 +1,20 @@
 import prisma from '../../config/db';
 import bcrypt from 'bcrypt';
-import { NotFoundError, ConflictError } from '../../shared/utils/errors';
+import { NotFoundError, ConflictError, ValidationError } from '../../shared/utils/errors';
 import { logAudit } from '../../shared/utils/audit.helper';
 import { v4 as uuidv4 } from 'uuid';
 
 export class BuyerService {
   async register(input: any, tenantId: string, actorId: string) {
-    const existing = await (prisma as any).user.findUnique({ where: { mobile: input.mobile } });
+    const existing = await prisma.user.findFirst({
+      where: { mobile: input.mobile },
+      select: { id: true }
+    });
     if (existing) throw new ConflictError('Mobile number already registered');
 
     const hashedPwd = await bcrypt.hash(input.password || uuidv4().slice(0, 8), 12);
 
-    return (prisma as any).$transaction(async (tx: any) => {
+    return prisma.$transaction(async (tx: any) => {
       const user = await tx.user.create({
         data: {
           mobile: input.mobile, name: input.name, email: input.email,
@@ -22,8 +25,13 @@ export class BuyerService {
 
       const buyer = await tx.buyer.create({
         data: {
-          userId: user.id, companyName: input.companyName, gstNumber: input.gstNumber,
-          address: input.address, district: input.district, state: input.state, buyerType: input.buyerType,
+          userId: user.id, 
+          companyName: input.companyName, 
+          gstNumber: input.gstNumber,
+          address: input.address, 
+          district: input.district, 
+          state: input.state, 
+          buyerType: input.buyerType,
         },
         include: { user: { select: { id: true, name: true, mobile: true } } },
       });
@@ -33,8 +41,9 @@ export class BuyerService {
     });
   }
 
-  async list(page: number, limit: number, search?: string) {
+  async list(page: number, limit: number, search?: string, tenantId?: string) {
     const where: any = {};
+    if (tenantId) where.user = { tenantId }; // Filter by tenant via user
     if (search) {
       where.OR = [
         { companyName: { contains: search, mode: 'insensitive' } },
@@ -43,42 +52,84 @@ export class BuyerService {
     }
     const skip = (page - 1) * limit;
     const [data, total] = await Promise.all([
-      (prisma as any).buyer.findMany({
+      prisma.buyer.findMany({
         where, skip, take: limit,
         include: { user: { select: { id: true, name: true, mobile: true } } },
         orderBy: { createdAt: 'desc' },
       }),
-      (prisma as any).buyer.count({ where }),
+      prisma.buyer.count({ where }),
     ]);
     return { data, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
-  async getById(id: string) {
-    const b = await (prisma as any).buyer.findUnique({
+  async getById(id: string, tenantId: string) {
+    const buyer = await prisma.buyer.findUnique({
       where: { id },
-      include: { user: { select: { id: true, name: true, mobile: true, email: true } } },
+      include: { user: { select: { id: true, name: true, mobile: true, email: true, tenantId: true } } },
     });
-    if (!b) throw new NotFoundError('Buyer not found');
-    return b;
+    if (!buyer) throw new NotFoundError('Buyer not found');
+    
+    if (buyer.user.tenantId !== tenantId) {
+      throw new NotFoundError('Buyer not found or access denied');
+    }
+    
+    return buyer;
   }
 
-  async update(id: string, data: any) {
-    return (prisma as any).buyer.update({ where: { id }, data });
+  async update(id: string, data: any, tenantId: string) {
+    // Verify buyer belongs to tenant
+    const buyer = await prisma.buyer.findUnique({
+      where: { id },
+      select: { user: { select: { tenantId: true } } }
+    });
+    if (!buyer || buyer.user.tenantId !== tenantId) {
+      throw new NotFoundError('Buyer not found or access denied');
+    }
+
+    // Prevent updating tenantId or userId
+    const { tenantId: _, userId, ...safeData } = data;
+    return prisma.buyer.update({
+      where: { id },
+      data: safeData,
+    });
   }
 
-  async getOrders(buyerId: string) {
-    return (prisma as any).salesOrder.findMany({
+  async getOrders(buyerId: string, tenantId: string) {
+    // Verify buyer belongs to tenant
+    const buyer = await prisma.buyer.findUnique({
+      where: { id: buyerId },
+      select: { user: { select: { tenantId: true } } }
+    });
+    if (!buyer || buyer.user.tenantId !== tenantId) {
+      throw new NotFoundError('Buyer not found or access denied');
+    }
+
+    return prisma.salesOrder.findMany({
       where: { buyerId },
-      include: { items: { include: { produceListing: true } } },
+      include: { 
+        items: { include: { produceListing: { include: { crop: true, farmer: { include: { user: { select: { name: true } } } } } } } }
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
 
-  async getPayments(buyerId: string) {
-    return (prisma as any).payment.findMany({
-      where: { buyerId },
+  async getPayments(buyerId: string, tenantId: string) {
+    // Verify buyer belongs to tenant
+    const buyer = await prisma.buyer.findUnique({
+      where: { id: buyerId },
+      select: { user: { select: { tenantId: true } } }
+    });
+    if (!buyer || buyer.user.tenantId !== tenantId) {
+      throw new NotFoundError('Buyer not found or access denied');
+    }
+
+    return prisma.payment.findMany({
+      where: { buyerId }, // Removed tenantId as it's not on Payment model
       include: { invoice: true },
       orderBy: { createdAt: 'desc' },
     });
   }
 }
+
+export const buyerService = new BuyerService();
+export default buyerService;

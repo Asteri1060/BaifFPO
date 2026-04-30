@@ -35,7 +35,16 @@ export class FPOService {
     return (prisma as any).fPO.update({ where: { id }, data });
   }
 
-  async getFarmers(fpoId: string, page: number, limit: number) {
+  async getFarmers(fpoId: string, tenantId: string, page: number, limit: number) {
+    // Verify FPO belongs to tenant
+    const fpo = await (prisma as any).fPO.findUnique({
+      where: { id: fpoId },
+      select: { tenantId: true }
+    });
+    if (!fpo || fpo.tenantId !== tenantId) {
+      throw new NotFoundError('FPO not found or access denied');
+    }
+
     const where = { fpoId };
     const skip = (page - 1) * limit;
     const [data, total] = await Promise.all([
@@ -49,7 +58,16 @@ export class FPOService {
     return { data, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } };
   }
 
-  async getStats(fpoId: string) {
+  async getStats(fpoId: string, tenantId: string) {
+    // Verify FPO belongs to tenant
+    const fpo = await (prisma as any).fPO.findUnique({
+      where: { id: fpoId },
+      select: { tenantId: true }
+    });
+    if (!fpo || fpo.tenantId !== tenantId) {
+      throw new NotFoundError('FPO not found or access denied');
+    }
+
     const [totalFarmers, activeFarmers, totalDemands, totalPOs, totalSales] = await Promise.all([
       (prisma as any).farmer.count({ where: { fpoId } }),
       (prisma as any).farmer.count({ where: { fpoId, isActive: true } }),
