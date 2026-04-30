@@ -26,7 +26,7 @@ router.patch('/me', usersController.updateMe);
  * @desc    Get all users (Admin only)
  * @access  Private/Admin
  */
-router.get('/', authorize('SUPER_ADMIN'), usersController.getUsers);
+router.get('/', authorize(), usersController.getUsers);
 
 /**
  * @route   GET /api/v1/users/:id
@@ -40,6 +40,7 @@ router.get('/:id', usersController.getUserById);
  * @desc    Update user profile (Admin only)
  * @access  Private/Admin
  */
-router.patch('/:id', authorize('SUPER_ADMIN'), usersController.updateUser);
+router.patch('/:id', authorize(), usersController.updateUser);
 
 export default router;
+

@@ -8,35 +8,51 @@ const service = new DashboardService();
 
 export class DashboardController {
   ceoDashboard = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const data = await service.getCeoDashboard();
-    return successResponse(res, 'CEO dashboard data', data);
+    const data = await service.getCeoDashboard(req.user!.tenantId);
+    return successResponse(res, 'CEO dashboard retrieved', data);
   });
 
   operationsDashboard = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const data = await service.getOperationsDashboard();
-    return successResponse(res, 'Operations dashboard data', data);
+    const data = await service.getOperationsDashboard(req.user!.tenantId);
+    return successResponse(res, 'Operations dashboard retrieved', data);
   });
 
   farmerReport = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const { fpoId, startDate, endDate } = req.query;
-    const data = await service.getFarmerReport(fpoId as string, startDate as string, endDate as string);
-    return successResponse(res, 'Farmer report', data);
+    // Coerce string[] to string (take first element)
+    const fpoIdRaw = req.query.fpoId;
+    const startDateRaw = req.query.startDate;
+    const endDateRaw = req.query.endDate;
+
+    const validatedFpoId = Array.isArray(fpoIdRaw) ? fpoIdRaw[0] as string : fpoIdRaw as string | undefined;
+    const validatedStartDate = Array.isArray(startDateRaw) ? startDateRaw[0] as string : startDateRaw as string | undefined;
+    const validatedEndDate = Array.isArray(endDateRaw) ? endDateRaw[0] as string : endDateRaw as string | undefined;
+
+    // Validate date formats if provided
+    if (validatedStartDate && isNaN(new Date(validatedStartDate).getTime())) {
+      return res.status(400).json({ success: false, message: 'Invalid startDate format' });
+    }
+    if (validatedEndDate && isNaN(new Date(validatedEndDate).getTime())) {
+      return res.status(400).json({ success: false, message: 'Invalid endDate format' });
+    }
+
+    const data = await service.getFarmerReport(req.user!.tenantId, validatedFpoId, validatedStartDate, validatedEndDate);
+    return successResponse(res, 'Farmer report retrieved', data);
   });
 
-  cropSalesReport = asyncHandler(async (req: AuthRequest, res: Response) => {
+  cropSales = asyncHandler(async (req: AuthRequest, res: Response) => {
     const { fpoId } = req.query;
-    const data = await service.getCropSalesReport(fpoId as string);
-    return successResponse(res, 'Crop sales report', data);
+    const data = await service.getCropSalesReport(req.user!.tenantId, fpoId as string);
+    return successResponse(res, 'Crop sales report retrieved', data);
   });
 
   procurementReport = asyncHandler(async (req: AuthRequest, res: Response) => {
     const { fpoId } = req.query;
-    const data = await service.getProcurementReport(fpoId as string);
-    return successResponse(res, 'Procurement report', data);
+    const data = await service.getProcurementReport(req.user!.tenantId, fpoId as string);
+    return successResponse(res, 'Procurement report retrieved', data);
   });
 
   villagePerformance = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const data = await service.getVillagePerformance();
-    return successResponse(res, 'Village performance', data);
+    const data = await service.getVillagePerformance(req.user!.tenantId);
+    return successResponse(res, 'Village performance retrieved', data);
   });
 }

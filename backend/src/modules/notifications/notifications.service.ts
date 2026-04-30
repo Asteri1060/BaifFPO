@@ -1,4 +1,5 @@
 import { notificationsRepository } from './notifications.repository';
+import { NotFoundError } from '../../shared/utils/errors';
 
 export class NotificationsService {
   async getNotifications(userId: string, tenantId: string, page = 1, limit = 20) {
@@ -16,7 +17,13 @@ export class NotificationsService {
     };
   }
 
-  async markRead(id: string) {
+  async markRead(id: string, userId: string, tenantId: string) {
+    // Verify notification belongs to user and tenant
+    const notification = await notificationsRepository.findById(id);
+    if (!notification) throw new NotFoundError('Notification not found');
+    if (notification.userId !== userId || notification.tenantId !== tenantId) {
+      throw new NotFoundError('Notification not found');
+    }
     return notificationsRepository.markAsRead(id);
   }
 
@@ -24,8 +31,7 @@ export class NotificationsService {
     return notificationsRepository.markAllAsRead(userId, tenantId);
   }
 
-  async sendNotification(data: { userId: string; tenantId: string; title: string; message: string; type: string }) {
-    // This could also push to a WebSocket or queue
+  async sendNotification(data: { userId: string; tenantId: string; title: string; message: string; type?: string }) {
     return notificationsRepository.create(data);
   }
 }

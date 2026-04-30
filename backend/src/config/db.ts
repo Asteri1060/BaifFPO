@@ -25,43 +25,53 @@ baseClient.$connect()
  * Senior-level Database Configuration with Prisma Extensions
  * Feature: Automated Soft Deletes, Detailed Audit Logging, and Offline Sync Tracking
  */
+const softDeleteModels = ['User', 'FPO', 'Farmer', 'Supplier', 'Buyer'];
+
 const prisma = baseClient.$extends({
   query: {
     $allModels: {
       // 1. GLOBAL SOFT-DELETE FILTERING
-      async findMany({ args, query }) {
-        // Merge deletedAt filter, but allow caller to override if explicitly querying deleted records
-        args.where = { ...args.where, deletedAt: null };
+      async findMany({ model, args, query }) {
+        if (softDeleteModels.includes(model)) {
+          args.where = { ...args.where, deletedAt: null };
+        }
         return query(args);
       },
-      async findFirst({ args, query }) {
-        // Merge deletedAt filter, but allow caller to override if explicitly querying deleted records
-        args.where = { ...args.where, deletedAt: null };
+      async findFirst({ model, args, query }) {
+        if (softDeleteModels.includes(model)) {
+          args.where = { ...args.where, deletedAt: null };
+        }
         return query(args);
       },
       async findUnique({ args, query }) {
-        // findUnique only accepts unique identifiers, so we cannot add deletedAt filter
-        // Skip soft-delete filtering for findUnique - caller must handle deletedAt check
         return query(args);
       },
-      async count({ args, query }) {
-        // Merge deletedAt filter, but allow caller to override if explicitly querying deleted records
-        args.where = { ...args.where, deletedAt: null };
+      async count({ model, args, query }) {
+        if (softDeleteModels.includes(model)) {
+          args.where = { ...args.where, deletedAt: null };
+        }
         return query(args);
       },
 
       // 2. SOFT-DELETE COMMAND CONVERSION
-      async delete({ model, args }) {
-        return (baseClient as any)[model].update({
-          ...args,
-          data: { deletedAt: new Date() },
-        });
+      async delete({ model, args, query }) {
+        if (softDeleteModels.includes(model)) {
+          return (baseClient as any)[model].update({
+            ...args,
+            data: { deletedAt: new Date() },
+          });
+        }
+        return query(args);
       },
-      async deleteMany({ model, args }) {
-        return (baseClient as any)[model].updateMany({
-          ...args,
-          data: { deletedAt: new Date() },
-        });
+      async deleteMany({ model, args, query }) {
+        const hasFilters = args && args.where && Object.keys(args.where).length > 0;
+        if (softDeleteModels.includes(model) && hasFilters) {
+          return (baseClient as any)[model].updateMany({
+            ...args,
+            data: { deletedAt: new Date() },
+          });
+        }
+        return query(args);
       },
 
       // 3. AUTOMATED AUDIT & SYNC LOGGING

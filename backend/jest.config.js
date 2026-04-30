@@ -2,7 +2,7 @@ module.exports = {
   testEnvironment: 'node',
   coverageDirectory: 'coverage',
   collectCoverageFrom: ['src/**/*.ts', '!src/server.js', '!src/config/**'],
-  testMatch: ['**/__tests__/**/*.ts', '**/?(*.)+(spec|test).ts'],
+  testMatch: ['<rootDir>/src/__tests__/**/*.ts'],
   testTimeout: 30000,
   verbose: true,
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],

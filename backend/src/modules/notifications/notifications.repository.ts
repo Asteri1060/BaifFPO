@@ -10,6 +10,10 @@ export class NotificationsRepository {
     });
   }
 
+  async findById(id: string) {
+    return prisma.notification.findUnique({ where: { id } });
+  }
+
   async countUnread(userId: string, tenantId: string) {
     return prisma.notification.count({
       where: { userId, tenantId, read: false }

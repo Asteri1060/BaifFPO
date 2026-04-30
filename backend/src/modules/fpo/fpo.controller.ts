@@ -30,12 +30,17 @@ export class FPOController {
 
   getFarmers = asyncHandler(async (req: AuthRequest, res: Response) => {
     const { page = '1', limit = '20' } = req.query;
-    const result = await service.getFarmers(req.params.id as string, parseInt(page as string), parseInt(limit as string));
+    const result = await service.getFarmers(req.params.id as string, req.user!.tenantId, parseInt(page as string), parseInt(limit as string));
     return successResponse(res, 'FPO farmers retrieved', result.data, 200, result.meta);
   });
 
   getStats = asyncHandler(async (req: AuthRequest, res: Response) => {
-    const stats = await service.getStats(req.params.id as string);
+    const stats = await service.getStats(req.params.id as string, req.user!.tenantId);
     return successResponse(res, 'FPO statistics', stats);
   });
+
+  // getStats = asyncHandler(async (req: AuthRequest, res: Response) => {
+  //   const stats = await service.getStats(req.params.id as string, req.user!.tenantId);
+  //   return successResponse(res, 'FPO statistics', stats);
+  // });
 }
